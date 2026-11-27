@@ -34,6 +34,7 @@ public final class PaperDomainManager {
     private final String domain;
     private final KafkaWire fabric;
     private final JsonHttp.Client resource;
+    private final NetworkDomain network;
     private final Map<String, LocalRun> runs = new ConcurrentHashMap<>();
     private final ExecutorService work = Executors.newFixedThreadPool(8);
     private final ReentrantReadWriteLock registration = new ReentrantReadWriteLock();
@@ -47,7 +48,8 @@ public final class PaperDomainManager {
         this.domain = domain;
         this.fabric = new KafkaWire("paper-domain-" + domain, timeout);
         this.resource = new JsonHttp.Client(url, Math.max(100, timeout / 3));
-        this.commands = fabric.consumer("paper.domain." + domain + ".v1", true);
+        this.network = KafkaWire.NETWORK ? new NetworkDomain(domain, resource, timeout) : null;
+        this.commands = fabric.consumer("paper.domain." + domain + "." + KafkaWire.VERSION, true);
     }
 
     private ObjectNode setRegistered(boolean active) throws Exception {
@@ -56,6 +58,7 @@ public final class PaperDomainManager {
             if (!listening) throw new JsonHttp.Problem(503, "consumer_starting");
             ObjectNode capability = Wire.capability(domain);
             capability.put("type", "registered").put("service_id", "svc");
+            if (network != null) network.advertise(capability);
             // On withdrawal, stop local writes even when Kafka received a tombstone but its ACK was lost.
             if (!active) registered = false;
             fabric.send(KafkaWire.REGISTRY, domain, active ? capability : null);
@@ -100,7 +103,7 @@ public final class PaperDomainManager {
 
     private void handle(ObjectNode request) {
         String kind = request.path("type").asText();
-        String replyType = switch (kind) {
+        String replyType = network != null ? network.replyType(kind) : switch (kind) {
             case "advance" -> "tick_ready";
             case "observe" -> "observation";
             case "apply" -> "receipt";
@@ -115,26 +118,34 @@ public final class PaperDomainManager {
             try {
                 Wire.require(registered, "capability_withdrawn");
                 Wire.require("svc".equals(Wire.text(request, "service_id")), "unknown_service");
-                Wire.require(Wire.integer(request, "policy_version") == Wire.POLICY_VERSION, "stale_policy");
-                LocalRun run = runs.computeIfAbsent(Wire.text(request, "run_id"), ignored -> new LocalRun());
-                synchronized (run) {
-                    ObjectNode payload = switch (kind) {
-                        case "advance" -> advance(run, request);
-                        case "observe" -> observe(run, request);
-                        default -> apply(run, request);
-                    };
-                    reply.set("payload", payload);
-                    reply.put("ok", true);
+                if (network != null) {
+                    reply.set("payload", network.handle(request));
+                } else {
+                    handleV1(kind, request, reply);
                 }
+                reply.put("ok", true);
             } catch (Exception e) {
                 reply.put("ok", false).put("error", e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
             } finally {
                 registration.readLock().unlock();
             }
-            String topic = kind.equals("observe") ? KafkaWire.OBSERVATIONS : KafkaWire.EVENTS;
+            String topic = replyType.equals("observation") ? KafkaWire.OBSERVATIONS : KafkaWire.EVENTS;
             fabric.send(topic, Wire.text(request, "run_id"), reply);
         } catch (Exception e) {
             System.err.println("Paper " + domain + " reply failed: " + e);
+        }
+    }
+
+    private void handleV1(String kind, ObjectNode request, ObjectNode reply) throws Exception {
+        Wire.require(Wire.integer(request, "policy_version") == Wire.POLICY_VERSION, "stale_policy");
+        LocalRun run = runs.computeIfAbsent(Wire.text(request, "run_id"), ignored -> new LocalRun());
+        synchronized (run) {
+            ObjectNode payload = switch (kind) {
+                case "advance" -> advance(run, request);
+                case "observe" -> observe(run, request);
+                default -> apply(run, request);
+            };
+            reply.set("payload", payload);
         }
     }
 

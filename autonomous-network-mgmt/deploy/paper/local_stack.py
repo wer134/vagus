@@ -20,16 +20,18 @@ HERE = Path(__file__).resolve().parent
 PROJECT = HERE.parent.parent
 checkout = hashlib.sha256(os.fsencode(PROJECT)).hexdigest()[:12]
 state = Path(os.getenv("XDG_STATE_HOME", Path.home() / ".local/state"))
-RUN = Path(os.getenv("PAPER_RUN_DIR", state / "anm-paper" / checkout)).resolve()
+NETWORK = os.getenv("PAPER_PROFILE") == "network-v2"
+default_run = state / "anm-paper" / (checkout + ("-network-v2" if NETWORK else ""))
+RUN = Path(os.getenv("PAPER_RUN_DIR", default_run)).resolve()
 PORTS = {
-    "zookeeper": int(os.getenv("PAPER_ZK_PORT", 12181)),
-    "kafka": int(os.getenv("PAPER_KAFKA_PORT", 19092)),
-    "transport": int(os.getenv("PAPER_TRANSPORT_PORT", 15011)),
-    "edge": int(os.getenv("PAPER_EDGE_PORT", 15012)),
-    "eni": int(os.getenv("PAPER_ENI_PORT", 18000)),
-    "transport-manager": int(os.getenv("PAPER_TRANSPORT_MANAGER_PORT", 18083)),
-    "edge-manager": int(os.getenv("PAPER_EDGE_MANAGER_PORT", 18084)),
-    "coordinator": int(os.getenv("PAPER_COORDINATOR_PORT", 18082)),
+    "zookeeper": int(os.getenv("PAPER_ZK_PORT", 22181 if NETWORK else 12181)),
+    "kafka": int(os.getenv("PAPER_KAFKA_PORT", 29092 if NETWORK else 19092)),
+    "transport": int(os.getenv("PAPER_TRANSPORT_PORT", 25011 if NETWORK else 15011)),
+    "edge": int(os.getenv("PAPER_EDGE_PORT", 25012 if NETWORK else 15012)),
+    "eni": int(os.getenv("PAPER_ENI_PORT", 28000 if NETWORK else 18000)),
+    "transport-manager": int(os.getenv("PAPER_TRANSPORT_MANAGER_PORT", 28083 if NETWORK else 18083)),
+    "edge-manager": int(os.getenv("PAPER_EDGE_MANAGER_PORT", 28084 if NETWORK else 18084)),
+    "coordinator": int(os.getenv("PAPER_COORDINATOR_PORT", 28082 if NETWORK else 18082)),
 }
 DOMAINS = ("transport", "edge")
 MODULES = ("collector-service", "orchestrator-service")
@@ -181,12 +183,22 @@ def fingerprint(inputs, env, jar=None):
 def application(name):
     env = {"PAPER_HOST": "127.0.0.1", "PAPER_PORT": str(PORTS[name]),
            "PAPER_BROKER": address("kafka"), "PAPER_ENI_URL": "http://" + address("eni")}
+    if NETWORK:
+        env.update(PAPER_PROFILE="network-v2", NETWORK_COORD_STATE=str(RUN / "network-state"))
+        for key in ("NETWORK_OSPF_PORT", "NETWORK_OVS_PORT"):
+            if key in os.environ:
+                env[key] = os.environ[key]
     jar = None
     inputs = [PROJECT / "simulation/paper_http.py"]
     if name in DOMAINS:
         env.update(PAPER_DOMAIN=name, PAPER_DB=str(RUN / f"{name}.sqlite"))
         command = [sys.executable, PROJECT / "simulation/paper_resource.py"]
-        inputs.extend([command[1], PROJECT / "simulation/metric_generator.py"])
+        if NETWORK:
+            command = [sys.executable, PROJECT / "simulation/network_resource.py",
+                       "--domain", name, "--port", str(PORTS[name]), "--db", env["PAPER_DB"]]
+            inputs.extend(sorted((PROJECT / "simulation").glob("network*.py")))
+        else:
+            inputs.extend([command[1], PROJECT / "simulation/metric_generator.py"])
     elif name == "eni":
         command = [sys.executable, PROJECT / "ai-engine/paper_api.py"]
         inputs.extend([command[1], PROJECT / "ai-engine/topology.py"])
