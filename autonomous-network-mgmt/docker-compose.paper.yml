@@ -1,0 +1,149 @@
+name: anm-paper
+
+x-python: &python
+  build:
+    context: .
+    dockerfile: deploy/paper/Dockerfile.python
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
+
+x-manager-build: &manager-build
+  context: .
+  dockerfile: deploy/paper/Dockerfile.java
+  args:
+    MODULE: collector-service
+
+services:
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.6.1@sha256:4dc780642bfc5ec3a2d4901e2ff1f9ddef7f7c5c0b793e1e2911cbfb4e3a3214
+    environment:
+      ZOOKEEPER_CLIENT_PORT: "2181"
+      ZOOKEEPER_TICK_TIME: "2000"
+      KAFKA_HEAP_OPTS: "-Xms64m -Xmx256m"
+    volumes:
+      - zk-data:/var/lib/zookeeper/data
+      - zk-log:/var/lib/zookeeper/log
+    healthcheck:
+      test: ["CMD", "cub", "zk-ready", "localhost:2181", "5"]
+      interval: 8s
+      timeout: 8s
+      retries: 10
+
+  kafka:
+    image: &kafka-image confluentinc/cp-kafka:7.6.1@sha256:620734d9fc0bb1f9886932e5baf33806074469f40e3fe246a3fdbb59309535fa
+    depends_on:
+      zookeeper: {condition: service_healthy}
+    environment:
+      KAFKA_BROKER_ID: "1"
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+      KAFKA_LISTENERS: "INTERNAL://0.0.0.0:29092,HOST://0.0.0.0:9092"
+      KAFKA_ADVERTISED_LISTENERS: "INTERNAL://kafka:29092,HOST://127.0.0.1:${PAPER_KAFKA_PORT:-19092}"
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: "INTERNAL:PLAINTEXT,HOST:PLAINTEXT"
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: "1"
+      KAFKA_OFFSETS_TOPIC_NUM_PARTITIONS: "1"
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: "1"
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: "1"
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: "0"
+      KAFKA_HEAP_OPTS: "-Xms64m -Xmx256m"
+    ports: ["127.0.0.1:${PAPER_KAFKA_PORT:-19092}:9092"]
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD", "kafka-broker-api-versions", "--bootstrap-server", "kafka:29092"]
+      interval: 8s
+      timeout: 8s
+      retries: 10
+
+  topics:
+    image: *kafka-image
+    entrypoint: ["/bin/sh", "/paper/topics.sh"]
+    environment:
+      PAPER_BROKER: kafka:29092
+    volumes:
+      - ./deploy/paper/topics.sh:/paper/topics.sh:ro
+    depends_on:
+      kafka: {condition: service_healthy}
+
+  transport:
+    <<: *python
+    command: ["python", "simulation/paper_resource.py"]
+    environment:
+      PAPER_DOMAIN: transport
+      PAPER_PORT: "15011"
+      PAPER_DB: /var/lib/paper/transport.sqlite
+    ports: ["127.0.0.1:${PAPER_TRANSPORT_PORT:-15011}:15011"]
+    volumes:
+      - transport-data:/var/lib/paper
+
+  edge:
+    <<: *python
+    command: ["python", "simulation/paper_resource.py"]
+    environment:
+      PAPER_DOMAIN: edge
+      PAPER_PORT: "15012"
+      PAPER_DB: /var/lib/paper/edge.sqlite
+    ports: ["127.0.0.1:${PAPER_EDGE_PORT:-15012}:15012"]
+    volumes:
+      - edge-data:/var/lib/paper
+
+  eni:
+    <<: *python
+    command: ["python", "ai-engine/paper_api.py"]
+    environment:
+      PAPER_PORT: "18000"
+    ports: ["127.0.0.1:${PAPER_ENI_PORT:-18000}:18000"]
+
+  transport-manager:
+    build: *manager-build
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    depends_on:
+      topics: {condition: service_completed_successfully}
+      transport: {condition: service_healthy}
+    environment:
+      PAPER_DOMAIN: transport
+      PAPER_PORT: "18083"
+      PAPER_BROKER: kafka:29092
+      PAPER_RESOURCE_URL: http://transport:15011
+    ports: ["127.0.0.1:${PAPER_TRANSPORT_MANAGER_PORT:-18083}:18083"]
+
+  edge-manager:
+    build: *manager-build
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    depends_on:
+      topics: {condition: service_completed_successfully}
+      edge: {condition: service_healthy}
+    environment:
+      PAPER_DOMAIN: edge
+      PAPER_PORT: "18084"
+      PAPER_BROKER: kafka:29092
+      PAPER_RESOURCE_URL: http://edge:15012
+    ports: ["127.0.0.1:${PAPER_EDGE_MANAGER_PORT:-18084}:18084"]
+
+  coordinator:
+    build:
+      context: .
+      dockerfile: deploy/paper/Dockerfile.java
+      args:
+        MODULE: orchestrator-service
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    depends_on:
+      transport-manager: {condition: service_healthy}
+      edge-manager: {condition: service_healthy}
+      eni: {condition: service_healthy}
+    environment:
+      PAPER_PORT: "18082"
+      PAPER_BROKER: kafka:29092
+      PAPER_ENI_URL: http://eni:18000
+    ports: ["127.0.0.1:${PAPER_COORDINATOR_PORT:-18082}:18082"]
+
+volumes:
+  zk-data:
+  zk-log:
+  kafka-data:
+  transport-data:
+  edge-data:

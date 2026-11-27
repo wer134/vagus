@@ -31,6 +31,7 @@ from metric_generator import (
     reset_state,
     tick,
     NODES,
+    OSPF_COSTS,
 )
 
 app = Flask(__name__)
@@ -102,7 +103,7 @@ def update_ospf_cost(link: str):
     """
     body = request.get_json(force=True, silent=True) or {}
     cost = body.get("cost")
-    if cost is None or not isinstance(cost, int) or cost not in (10, 20, 50, 100, 200):
+    if cost is None or not isinstance(cost, int) or cost not in OSPF_COSTS:
         abort(400, description="cost must be one of [10, 20, 50, 100, 200]")
     if not set_ospf_cost(link, cost):
         abort(404, description=f"Unknown link: {link}")

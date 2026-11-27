@@ -1,5 +1,9 @@
 # vagus
 
+## ZSM/ENI 분산 제어 실험
+
+서비스 관리자가 지연 목표를 전송·엣지 도메인에 배분한다. 세 Java 관리자와 Python ENI를 연결한 실험 환경에서 Kafka로 자원 변경을 전달하고, 두 도메인을 거친 요청의 지연으로 서비스 복구를 확인한다. [실행 방법](autonomous-network-mgmt/deploy/paper/README.md) · [메시지와 API 규약](autonomous-network-mgmt/contracts/paper/v1/README.md) · [참조 아키텍처 원문](https://www.knom.or.kr/knom-review/v27n2/Knom_Review_Vol27_No2.pdf)
+
 ## 사람을 거치지 않는 네트워크 폐쇄 루프 — ETSI ZSM/ENI 기반 위협 탐지·자율 복구
 
 > **vagus** — 미주신경. 자율신경계에서 의식적 판단을 거치지 않고 장기의 상태를 감지하고

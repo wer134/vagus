@@ -1,0 +1,39 @@
+{
+  "transport_base_ms": [
+    14,
+    18
+  ],
+  "link": "r1-r4",
+  "congested_penalty_ms": [
+    85,
+    95
+  ],
+  "budget_penalty_ms": [
+    52,
+    55
+  ],
+  "service_ms": [
+    10,
+    11
+  ],
+  "normal_arrivals": [
+    0,
+    1
+  ],
+  "overload_arrivals": [
+    10,
+    11
+  ],
+  "capacity_arrivals": [
+    48,
+    52
+  ],
+  "missing_ticks": [
+    6,
+    7,
+    9,
+    42,
+    43,
+    44
+  ]
+}
