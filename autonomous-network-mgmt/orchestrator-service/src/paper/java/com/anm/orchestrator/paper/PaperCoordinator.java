@@ -237,8 +237,12 @@ public final class PaperCoordinator {
             return Wire.object().put("status", "ok").put("ready", true);
         });
         JsonHttp.route(server, "/paper/capabilities", "GET", unused -> fabric.directory());
-        JsonHttp.route(server, "/paper/intents", "POST", controller::acceptIntent);
-        JsonHttp.route(server, "/paper/step", "POST", controller::step);
+        if (com.anm.paper.KafkaWire.NETWORK) {
+            new NetworkCoordinator(fabric, eni).mount(server);
+        } else {
+            JsonHttp.route(server, "/paper/intents", "POST", controller::acceptIntent);
+            JsonHttp.route(server, "/paper/step", "POST", controller::step);
+        }
         server.start();
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
             server.stop(0);

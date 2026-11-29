@@ -76,7 +76,32 @@ def recommend(body):
     return {"candidate": candidate, "reason": reason, "evidence": evidence}
 
 
+def network_recommend(body):
+    required = {"run_id", "tick", "probe_id", "flow_id", "link", "cost", "links", "transport_ms", "budget_ms"}
+    if set(body) != required or body["flow_id"] != "A":
+        raise ApiError("request must contain only a managed flow observation")
+    if not isinstance(body["links"], list) or body["link"] not in body["links"]:
+        raise ApiError("observed link was not registered")
+    cost = integer(body["cost"], "cost", 1)
+    delay = number(body["transport_ms"], "transport_ms")
+    budget = number(body["budget_ms"], "budget_ms")
+    if cost not in OSPF_COSTS or not budget:
+        raise ApiError("invalid link cost or budget")
+    result = {key: body[key] for key in ("run_id", "tick", "probe_id", "flow_id")}
+    candidate = None
+    reason = "within_budget"
+    if delay > budget:
+        reason = "resource_limit"
+        if cost < BYPASS_COST:
+            reason = "transport_budget_exceeded"
+            candidate = {"link": body["link"], "cost": BYPASS_COST}
+    return dict(result, candidate=candidate, reason=reason,
+                recommendation_id=f"{body['probe_id']}/advice/{body['tick']}")
+
+
 def dispatch(path, body):
+    if path == "/v2/recommend":
+        return network_recommend(body)
     if path != "/paper/recommend":
         raise ApiError("unknown endpoint", 404)
     return recommend(body)

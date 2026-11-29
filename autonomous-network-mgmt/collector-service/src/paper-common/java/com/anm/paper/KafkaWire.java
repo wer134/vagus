@@ -23,10 +23,12 @@ import java.util.concurrent.TimeUnit;
 
 /** UTF-8 JSON on the paper topics. Kafka's null value is the registry tombstone. */
 public final class KafkaWire implements AutoCloseable {
-    public static final String REGISTRY = "paper.capabilities.v1";
-    public static final String COMMANDS = "paper.commands.v1";
-    public static final String OBSERVATIONS = "paper.observations.v1";
-    public static final String EVENTS = "paper.events.v1";
+    public static final boolean NETWORK = "network-v2".equals(Wire.env("PAPER_PROFILE", "v1"));
+    public static final String VERSION = NETWORK ? "v2" : "v1";
+    public static final String REGISTRY = "paper.capabilities." + VERSION;
+    public static final String COMMANDS = "paper.commands." + VERSION;
+    public static final String OBSERVATIONS = "paper.observations." + VERSION;
+    public static final String EVENTS = "paper.events." + VERSION;
     private final Properties base = new Properties();
     private final KafkaProducer<String, String> producer;
     private final int timeout;

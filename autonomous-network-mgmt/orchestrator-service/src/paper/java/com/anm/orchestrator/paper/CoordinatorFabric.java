@@ -62,7 +62,7 @@ final class CoordinatorFabric implements AutoCloseable {
     CoordinatorFabric(int timeoutMs) throws Exception {
         this.timeoutMs = timeoutMs;
         kafka = new KafkaWire("paper-coordinator", timeoutMs);
-        consumer = kafka.consumer("paper.coordinator.v1", false);
+        consumer = kafka.consumer("paper.coordinator." + KafkaWire.VERSION, false);
         listener = new Thread(this::listen, "paper-registry-and-replies");
         listener.start();
     }
@@ -138,6 +138,7 @@ final class CoordinatorFabric implements AutoCloseable {
     ObjectNode exchange(ObjectNode request, String replyType, List<String> domains, ArrayNode audit) throws Exception {
         String id = request.path("run_id").asText() + "/" + request.path("tick").asInt()
                 + "/" + request.path("type").asText() + "/" + request.path("domain").asText();
+        if (request.has("event_key")) id += "/" + Wire.text(request, "event_key");
         request.put("request_id", id);
         Awaited awaited = new Awaited(request, replyType, domains);
         if (pending.putIfAbsent(id, awaited) != null) throw new IllegalStateException("concurrent_duplicate_request");
