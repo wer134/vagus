@@ -1,0 +1,30 @@
+{
+  "cases": [
+    {
+      "name": "service-breach-with-larger-edge-excess",
+      "input": {
+        "budgets": {"transport": 60, "edge": 40},
+        "observations": {
+          "transport": {"domain": "transport", "latency_ms": 65, "link": "r1-r4", "cost": 10},
+          "edge": {"domain": "edge", "latency_ms": 80, "workers": 1, "max_workers": 4, "pool": "pool"}
+        }
+      },
+      "e2e_ms": 145,
+      "candidate": {"domain": "edge", "operation": "set_worker_count", "target": "pool", "value": 2},
+      "coordinated_approval": true
+    },
+    {
+      "name": "domain-breach-with-healthy-service",
+      "input": {
+        "budgets": {"transport": 60, "edge": 40},
+        "observations": {
+          "transport": {"domain": "transport", "latency_ms": 70, "link": "r1-r4", "cost": 10},
+          "edge": {"domain": "edge", "latency_ms": 20, "workers": 1, "max_workers": 4, "pool": "pool"}
+        }
+      },
+      "e2e_ms": 90,
+      "candidate": {"domain": "transport", "operation": "set_link_cost", "target": "r1-r4", "value": 100},
+      "coordinated_approval": false
+    }
+  ]
+}
