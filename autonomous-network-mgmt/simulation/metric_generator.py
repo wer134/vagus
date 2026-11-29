@@ -49,6 +49,7 @@ SIM_VERSION = 3
 NODES = ["r1", "r2", "r3", "r4"]
 
 LINKS_LIST = ["r1-r2", "r1-r3", "r2-r3", "r2-r4", "r3-r4", "r1-r4"]
+OSPF_COSTS = (10, 20, 50, 100, 200)
 
 # 하위 호환용 tuple 리스트
 LINKS = [tuple(lk.split("-")) for lk in LINKS_LIST]
@@ -229,6 +230,14 @@ def get_link_loads() -> dict[str, float]:
     return _compute_link_loads()
 
 
+def shortest_paths(pair: tuple[str, str], costs: dict[str, int]) -> list[list[str]]:
+    """주어진 링크 비용에서 두 노드를 잇는 모든 최단 경로를 반환한다."""
+    paths = _PATHS[pair]
+    weights = [sum(costs[link] for link in path) for path in paths]
+    best = min(weights)
+    return [path for path, weight in zip(paths, weights) if weight == best]
+
+
 def _compute_link_loads(costs: dict[str, int] | None = None) -> dict[str, float]:
     """OSPF cost 최단경로(ECMP)로 수요를 실어 링크별 부하를 계산한다.
 
@@ -236,14 +245,12 @@ def _compute_link_loads(costs: dict[str, int] | None = None) -> dict[str, float]
     """
     link_cost = costs if costs is not None else _ospf_costs
     load = {lk: 0.0 for lk in LINKS_LIST}
-    for pair, paths in _PATHS.items():
+    for pair in _PATHS:
         demand = _demand[pair]
         if demand <= 0:
             continue
-        path_costs = [sum(link_cost[lk] for lk in p) for p in paths]
-        best = min(path_costs)
         # ECMP: 동일 최소 비용 경로에 균등 분배 (OSPF의 실제 동작)
-        chosen = [p for p, c in zip(paths, path_costs) if c == best]
+        chosen = shortest_paths(pair, link_cost)
         share = demand / len(chosen)
         for p in chosen:
             for lk in p:
