@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "reference": "10.22670/knom.2024.27.2.12, figures 4-7",
+  "scenarios": ["normal", "transport-congestion", "edge-overload", "both-domains", "capacity-limit", "missing-observation", "local-budget-only"],
+  "modes": ["observe", "local", "coordinated"],
+  "seed_first": 1000, "seed_last": 1019, "pilot_seeds": [40, 41, 42],
+  "ticks": 45, "onset": 5, "target_ms": 100, "confirmation_ticks": 3,
+  "workload": "paper_scenarios/workload.json",
+  "rules": {"first_attempt": true, "within_seed_pairing": true, "budget_split": [0.6, 0.4], "max_changes_per_tick": 1,
+            "primary_fraction": "observed recoveries / all scheduled first attempts of the scenario and mode",
+            "unknown_resets_streak": true, "equal_priority": "transport first"}
+}

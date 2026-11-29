@@ -125,6 +125,10 @@ cd autonomous-network-mgmt && python3 experiments/scale_benchmark.py --validate-
 실험별 재현 명령은 [`RESULTS.md` §9](autonomous-network-mgmt/cowork/RESULTS.md), 런타임 구성(포트, Java
 서비스, Docker)은 [`PROJECT_OVERVIEW.md`](autonomous-network-mgmt/cowork/PROJECT_OVERVIEW.md)에 있다.
 
+### ZSM/ENI 분산 제어 실험
+
+서비스 관리자가 지연 목표를 전송·엣지 도메인에 배분한다. 세 Java 관리자와 Python ENI를 연결한 실험 환경에서 Kafka로 자원 변경을 전달하고, 두 도메인을 거친 요청의 지연으로 서비스 복구를 확인한다. [실행 방법](autonomous-network-mgmt/deploy/paper/README.md) · [메시지와 API 규약](autonomous-network-mgmt/contracts/paper/v1/README.md) · [참조 아키텍처 원문](https://www.knom.or.kr/knom-review/v27n2/Knom_Review_Vol27_No2.pdf)
+
 ---
 
 ## 프로젝트 구조
