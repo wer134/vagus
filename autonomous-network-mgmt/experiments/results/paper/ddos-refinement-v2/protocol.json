@@ -1,0 +1,134 @@
+{
+  "version": "ddos-refinement-v2",
+  "registered_utc": "2026-12-01T05:10:05.073539+00:00",
+  "features": [
+    "n_flows",
+    "n_sources",
+    "n_destinations",
+    "closed_packets",
+    "syn_fraction",
+    "mean_packets",
+    "median_duration_ms",
+    "short_fraction"
+  ],
+  "purpose": "Test defensive transfer to held-out application DDoS and independent benign surges, isolate exposure, source weighting, capacity and when to stop. Offline completed-flow windows only.",
+  "historical_sha256": {
+    "development-windows.csv": "d957095c13916071880740884229f45299119a6d75defd3301ccd929dfe3b45a",
+    "development-windows.json": "30fd1c087e4f91158f0633db3ed32fb3d7373875431d171c286359313a3b56e4",
+    "blind-windows.csv": "f6d6889bcc89aa37579945c70985a5813fc70065ca2d9440ca8c2d60ce8bd754",
+    "blind-windows.json": "99a42ed07aebb70342e3b61a9167ef4c4acd49bbf246db77b110e00e80a51454",
+    "detector.joblib": "9f40d747b32a2c5fd683a147f82e530df06251595f25cefa8c95625e95918550",
+    "model-lock.json": "3d98f5252dccac56111addbd8dca563af655e7f319843465d7c784908874ab7e",
+    "blind-evaluation/evaluation.json": "ae594a250d2641a0951ed18614d89211c932fc2f1280acdb085310437f12aabe"
+  },
+  "friday_raw_sha256": "ebd499e6f23bd59f9cb81bec28178491b02b925fa5640a24215c9437d79482d0",
+  "development": "nov, monday keep original train/tune; old LDAP all positives and Tuesday matched benign become tune; previously used Friday joins development. C = confirmed positive occupied second at zero-based floor(0.60*N) of sorted v1 Friday eligible positive seconds; retain complete train flows ending <C-10s, and complete tune flows starting >=C+10s. Drop all other flows, dedup/avoid conflicts, keep original eligibility mask for mixed seconds and re-evaluate labels on retained flows. No Friday data in original layout; never train on tune rows. Friday train/tune are two portions of the same capture/event.",
+  "training_layouts": [
+    "original",
+    "plus_normal",
+    "mixed_rows",
+    "mixed_balanced"
+  ],
+  "layouts": {
+    "original": "nov train (both classes), monday train (negative); v1 layout",
+    "plus_normal": "original plus Friday train benign only",
+    "mixed_rows": "plus_normal plus Friday train positives; positive rows equal weights",
+    "mixed_balanced": "same rows as mixed_rows; half the positive mass to each positive source"
+  },
+  "weight": "Each class total 0.5, negative mass equally among represented normal source cohorts. original/plus_normal/mixed_rows positive mass per row; mixed_balanced equal among positive cohorts. Normalize sum of weights to number of fit rows. Use deterministic sort cohort,sec.",
+  "shapes": {
+    "compact": {
+      "max_leaf_nodes": 7,
+      "min_samples_leaf": 80,
+      "l2_regularization": 4.0
+    },
+    "reference": {
+      "max_leaf_nodes": 15,
+      "min_samples_leaf": 35,
+      "l2_regularization": 1.0
+    }
+  },
+  "stages": [
+    1,
+    5,
+    10,
+    20,
+    40,
+    60,
+    80,
+    100,
+    120,
+    160
+  ],
+  "learning_rate": 0.08,
+  "seed": 42,
+  "sensitivity_seeds": [
+    7,
+    73
+  ],
+  "algorithm": "HistGradientBoostingClassifier loss=log_loss, early_stopping=False, warm_start same rows and weights each checkpoint, 1 thread. Log actual wall time and metrics at each checkpoint, flush JSONL. No online updates.",
+  "tune_positives": [
+    "nov",
+    "friday",
+    "ldap"
+  ],
+  "tune_negatives": [
+    "nov",
+    "friday",
+    "monday",
+    "tuesday"
+  ],
+  "negative_policy": "nov/friday all eligible tune benign; monday/tuesday only matched eligible high-demand benign. Minimum 30 each tune group. All positive tune groups only eligible positives. Each group disjoint.",
+  "threshold_rule": "Threshold >=. Enumerate all distinct included tune scores and finite nextafter(max,+infinity); enforce <=.05 normal FPR in each of four groups using integer counts; maximize minimum recall across three positive groups then arithmetic mean of recalls then lower worst normal FPR then higher threshold. Every checkpoint uses identical rule.",
+  "selection_rule": "Let B = best development minimum recall over all 80 checkpoint configurations. Consider within 0.01 absolute of B (inclusive); if B>=.75 also require minimum recall >=.75. Among eligible choose fewer stages, compact before reference, lower worst FPR, higher macro recall, higher minimum recall, then registered layout order. No blind inputs in selection. Refit/sensitivity are development only; selected seed-42 fitted checkpoint remains primary.",
+  "logs": "One append+flush per fit, with UTC timestamp, cumulative stage, per-step elapsed time, train / tune balanced-source log loss (half mass per class, uniform per represented source), train / tune average precision (pooled observations, report scope), threshold, exact tune TP/FN/FP/TN per group and controlling worst metrics. Tabulate matched ablations at reference shape, 100 stages. Check fresh one-shot refit probabilities/decisions and two alternate seeds for selected config on development only.",
+  "blind": {
+    "feb20": {
+      "date": "2018-02-20",
+      "file": "Tuesday-20-02-2018.csv",
+      "source": "corrected CSE-CIC-IDS2018",
+      "target": "confirmed DDoS label containing http, after case- and separator-normalization; other attacks/attempts mixed in same closing second excluded"
+    },
+    "feb21": {
+      "date": "2018-02-21",
+      "file": "Wednesday-21-02-2018.csv",
+      "source": "corrected CSE-CIC-IDS2018",
+      "target": "confirmed DDoS label containing hoic, after case- and separator-normalization; other attacks/attempts mixed in same closing second excluded"
+    },
+    "thursday": {
+      "date": "2017-07-06",
+      "file": "thursday.csv",
+      "source": "corrected CICIDS2017",
+      "target": "normal high demand only"
+    }
+  },
+  "blind_window_rules": "Same eight flow-close features as v1. Distinct (flow_id,start), exact dup projected stats collapse, conflicting identity exclude. 2017/2018 Attempted Category !=-1 or label mentions attempted => excluded. Strict required fields, positive durations including zero. Qualifying positive = at least one target DDoS flow ending in second, no other nonbenign/attempted there; BENIGN may mix. For normal high demand exclude every nonbenign or attempted flow raw interval [floor(start)-60s,floor(end)+60s], use only eligible BENIGN closure seconds; matched = >= eligible-day linear p95 count, >=2x prior 60 wall-clock seconds median with gaps 0, full 60, within inclusive nov train positive flow count linear q10/q90 (from hashed dev inputs). Record out-of-date records/windows if source metadata spans midnight; primary pertains to stated calendar day, any explicit malformed/other-date records must be counted and transparently excluded from the primary, no fallback source after scoring.",
+  "primary": {
+    "feb20_http_recall_min": 0.75,
+    "feb21_hoic_recall_min": 0.75,
+    "thursday_high_fpr_max": 0.05,
+    "min_seconds_each": 30
+  },
+  "secondary": "Report feb20 and feb21 same-day matched benign FPR separately and ordinary eligible benign FPR by day; a sparse/unavailable independent endpoint is insufficient, do not substitute. Do not pool or infer independence of seconds.",
+  "comparators": [
+    "v1",
+    "refined",
+    "original",
+    "plus_normal",
+    "mixed_rows",
+    "mixed_balanced"
+  ],
+  "control_definition": "v1 frozen boost + v1 threshold; refined winner; four same-capacity controls reference/100 with their development-selected thresholds. Primary decision only refined and three registered gates. Compare identical rows once without retuning.",
+  "output_contract": {
+    "development": "development-windows.csv (v1 columns, cohorts nov,monday,friday,ldap,tuesday; train/tune) + development-audit.json",
+    "fit": "training-log.jsonl, training-summary.json, detector.joblib with features, winner {model,threshold,...}, controls {layout:{model,threshold,...}}, model-lock.json",
+    "external": "blind-windows.csv (sec,cohort,positive,benign,matched, eight features; benign means clean eligible control outside padded intervals), blind-audit.json covering input hashes/denominators; positive masks explicit. evaluated once after lock."
+  },
+  "source_docs": [
+    "https://intrusion-detection.distrinet-research.be/CNS2022/Dataset_Download.html",
+    "https://intrusion-detection.distrinet-research.be/CNS2022/CSECICIDS2018.html",
+    "https://intrusion-detection.distrinet-research.be/CNS2022/Tools_Documentation.html",
+    "https://www.unb.ca/cic/datasets/ids-2018.html",
+    "https://scikit-learn.org/stable/modules/generated/sklearn.ensemble.HistGradientBoostingClassifier.html"
+  ]
+}
