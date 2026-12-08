@@ -17,3 +17,9 @@ ppo_scratch.zip
 /paper/
 /docs/superpowers/plans/2026-11-27-zsm-eni-reproduction.md
 /autonomous-network-mgmt/experiments/results/paper/
+
+# 로컬 실험실 서버와 재생성 가능한 브라우저 검증 산출물
+.omo/evidence/recovery-lab-server.log
+.omo/evidence/recovery-lab-server.pid
+.omo/evidence/recovery-lab/*
+!.omo/evidence/recovery-lab/QA.md
