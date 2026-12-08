@@ -50,6 +50,32 @@ class PolicyNet(nn.Module):
         return F.linear(x, params["fc3.weight"], params["fc3.bias"])
 
 
+class ValueNet(nn.Module):
+    """상태가치 baseline V(s) — 붕괴 원인 수정 1번 (cowork/ROADMAP.md §7).
+
+    REINFORCE의 baseline이 **에피소드 보상 평균이라는 스칼라 하나**라는 것이 붕괴의 핵심
+    기전이었다. 보상은 상태에 따라 0.681(정상)/0.323(혼잡)로 갈리는데 행동이 만드는 차이는
+    최대 0.0134 — 28배다. 스칼라는 그 상태 오프셋을 제거하지 못하므로 advantage가 행동이
+    아니라 상태를 23.8배 더 반영했고, 보상이 높은 정상 상태에서 **우연히 뽑힌 행동**이
+    강화됐다. 그것이 상수 정책의 정체다.
+
+    V(s)는 메타 파라미터가 아니다 — inner-loop로 적응시키지 않고 모든 태스크가 공유하는
+    보통의 회귀 모델로 둔다. 태스크(링크)가 달라도 "이 관측이면 보상이 이쯤"이라는 관계는
+    같기 때문이고, 측정(D5)이 보여준 것도 상태 조건부 baseline이면 충분하다는 것이었다.
+
+    정책 체크포인트(PolicyNet)와 **별도 모듈**이라 기존 체크포인트 포맷·policy_check·
+    FewShotAgent.act는 그대로다.
+    """
+
+    def __init__(self):
+        super().__init__()
+        self.fc1 = nn.Linear(OBS_DIM, 64)
+        self.fc2 = nn.Linear(64, 1)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return self.fc2(F.relu(self.fc1(x))).squeeze(-1)
+
+
 # ── MAML 헬퍼 ─────────────────────────────────────────────────────────────────
 
 def _named_params_copy(model: nn.Module) -> dict:
@@ -67,7 +93,7 @@ def _inner_update(model: "PolicyNet", params: dict, loss: torch.Tensor, lr: floa
 
 def _collect_episode(
     env: NetworkEnv, model: "PolicyNet", params: dict | None, steps: int = 20,
-    sample: bool = True,
+    sample: bool = True, task_link: str | None = None,
 ):
     """에피소드 롤아웃.
 
@@ -77,6 +103,12 @@ def _collect_episode(
     (cowork/AUDIT_2026-09-09.md P5). 추론(FewShotAgent.act/predict)은 여전히 argmax.
     """
     obs, _ = env.reset()
+    if task_link is not None:
+        # 태스크 = "이 링크에 장애가 났다". reset 직후 주입하므로 에피소드는 처음부터
+        # 고칠 것이 있는 상태에서 시작한다. 평가(run_experiment._run_episode)도
+        # ANOMALY_INJECT_STEP=0에 지정 링크로 주입한다 — 학습과 평가가 같은 프로토콜이 된다.
+        env.inject_anomaly(task_link)
+        obs = env._get_obs()
     transitions = []
     for _ in range(steps):
         with torch.no_grad():
@@ -98,30 +130,52 @@ def _reinforce_loss(
     model: "PolicyNet",
     transitions: list,
     params: dict | None,
+    entropy_coef: float = 0.0,
+    value_net: "ValueNet | None" = None,
 ) -> torch.Tensor:
-    """REINFORCE + baseline: log-prob × advantage (분산 감소)."""
+    """REINFORCE + baseline: log-prob × advantage (분산 감소).
+
+    entropy_coef > 0 : 정책 엔트로피 보너스 (붕괴 원인 수정 2번). 기존 손실에는 엔트로피 항이
+        없었고 PPO도 `ent_coef` 기본값 0.0이었다 — 양쪽 다 조기 수렴을 막는 힘이 없었다.
+    value_net 지정   : baseline을 스칼라 평균 대신 **V(s)**로 (수정 1번). 이때는 분산 정규화를
+        하지 않는다. 정규화는 스칼라 baseline이 중심을 제대로 못 잡는 것을 보완하려던 장치인데,
+        V(s)가 이미 상태별로 중심을 잡으므로 다시 정규화하면 스케일만 부풀린다. 특히 고칠 것이
+        없어 보상이 노이즈뿐인 에피소드(전체의 40%)에서 그 노이즈를 단위 분산으로 **증폭**해
+        신호가 있는 에피소드와 같은 크기의 gradient를 만든다 (ROADMAP §7 기전 5).
+
+    기본값은 둘 다 꺼짐 — 인자를 주지 않으면 이전과 **같은 손실**이다.
+    """
     if not transitions:
         return torch.tensor(0.0, requires_grad=True)
 
     rewards = [r for _, _, r in transitions]
-    baseline = float(np.mean(rewards))
 
     log_probs  = []
-    advantages = []
+    entropies  = []
     for obs, action, r in transitions:
         t = torch.FloatTensor(obs).unsqueeze(0)
         logits = model.forward_with_params(t, params) if params is not None else model(t)
-        log_prob = F.log_softmax(logits, dim=-1)[0, action]
-        log_probs.append(log_prob)
-        advantages.append(r - baseline)
+        logp_all = F.log_softmax(logits, dim=-1)
+        log_probs.append(logp_all[0, action])
+        if entropy_coef:
+            entropies.append(-(logp_all.exp() * logp_all).sum())
 
-    adv_tensor  = torch.tensor(advantages, dtype=torch.float32)
-    # 분산 정규화 (분산이 0이면 skip)
-    if adv_tensor.std() > 1e-8:
-        adv_tensor = (adv_tensor - adv_tensor.mean()) / (adv_tensor.std() + 1e-8)
+    if value_net is not None:
+        obs_batch = torch.FloatTensor(np.array([o for o, _, _ in transitions]))
+        with torch.no_grad():
+            values = value_net(obs_batch)
+        adv_tensor = torch.tensor(rewards, dtype=torch.float32) - values
+    else:
+        baseline = float(np.mean(rewards))
+        adv_tensor = torch.tensor([r - baseline for r in rewards], dtype=torch.float32)
+        # 분산 정규화 (분산이 0이면 skip)
+        if adv_tensor.std() > 1e-8:
+            adv_tensor = (adv_tensor - adv_tensor.mean()) / (adv_tensor.std() + 1e-8)
 
-    log_prob_stack = torch.stack(log_probs)
-    return -(log_prob_stack * adv_tensor).mean()
+    loss = -(torch.stack(log_probs) * adv_tensor).mean()
+    if entropy_coef:
+        loss = loss - entropy_coef * torch.stack(entropies).mean()
+    return loss
 
 
 # ── 학습 ─────────────────────────────────────────────────────────────────────
@@ -139,6 +193,19 @@ def train(
     seed: int | None = None,
     probe_every: int = 20,        # 0이면 학습 중 프로브 생략
     curve_path: str | None = None,
+    # ── 붕괴 원인 수정 (cowork/ROADMAP.md §7). 기본값은 **이전 동작 그대로**다 —
+    #    끄고 켜서 두 수정의 기여를 따로 잴 수 있게 둔다.
+    entropy_coef: float = 0.0,    # >0: 엔트로피 보너스 (수정 2)
+    value_baseline: bool = False, # True: baseline을 스칼라 평균 → V(s) (수정 1)
+    value_lr: float = 1e-3,
+    value_steps: int = 1,         # 반복당 V(s) 회귀 gradient 스텝 수
+    # 태스크 정의 (experiments/training_design_audit.py D-B)
+    #   "v1" — 기존. env.reset() 후 확률 0.03 무작위 주입. 태스크의 41%에 장애가 아예 없어
+    #          inner-loop가 적응할 대상이 없었고, 평가 프로토콜과도 어긋났다.
+    #   "v2" — 태스크 = TRAIN 링크 하나, reset 직후 주입. 반복마다 링크 전체를 1회씩 덮는다.
+    #          평가(_run_episode)가 ANOMALY_INJECT_STEP=0에 지정 링크로 주입하는 것과 같다.
+    # 학습 데이터 분포가 달라지므로 v1 결과와 직접 비교할 수 없다. train_info에 남긴다.
+    task_protocol: str = "v1",
 ):
     if seed is not None:
         torch.manual_seed(seed)
@@ -156,31 +223,83 @@ def train(
 
     model    = PolicyNet()
     meta_opt = torch.optim.Adam(model.parameters(), lr=meta_lr)
+    value_net = ValueNet() if value_baseline else None
+    value_opt = torch.optim.Adam(value_net.parameters(), lr=value_lr) if value_net else None
+    value_quality: dict = {}
+    print(f"[MAML] entropy_coef={entropy_coef}  value_baseline={value_baseline}"
+          + (f"  value_steps={value_steps} lr={value_lr}" if value_baseline else ""), flush=True)
+    if task_protocol not in ("v1", "v2"):
+        raise ValueError(f"task_protocol은 'v1' 또는 'v2' (받은 값: {task_protocol})")
+    links = list(train_links) if train_links else None
+    if task_protocol == "v2" and not links:
+        from topology import LINKS as _ALL
+        links = list(_ALL)
     env      = NetworkEnv(snmp_base_url=snmp_url, max_steps=50, fast_mode=True,
-                          local_mode=True, train_links=train_links, sim_seed=seed)
+                          local_mode=True, train_links=train_links, sim_seed=seed,
+                          # v2: 태스크가 장애를 정하므로 무작위 주입을 끈다
+                          inject_anomalies=(task_protocol == "v1"))
+    print(f"[MAML] task_protocol={task_protocol}"
+          + (f" (태스크 {len(links)}개 = {links})" if task_protocol == "v2" else ""), flush=True)
 
     for iteration in range(meta_iterations):
         meta_opt.zero_grad()
         task_losses = []
+        episode_buffer: list = []   # V(s) 회귀용 (obs, action, reward)
 
-        for _ in range(tasks_per_iter):
+        # v2: 태스크는 TRAIN 링크 하나씩 — 반복마다 전체를 균등하게 덮는다.
+        # v1: 태스크 구분 없이 같은 분포에서 tasks_per_iter번 뽑는다 (기존 동작).
+        task_links = links if task_protocol == "v2" else [None] * tasks_per_iter
+
+        for task_link in task_links:
             params = _named_params_copy(model)
 
-            # inner-loop: adapt_steps번 적응
+            # inner-loop: adapt_steps번 적응 (같은 태스크의 support 에피소드들)
             for _ in range(adapt_steps):
-                support    = _collect_episode(env, model, params, episode_steps)
-                inner_loss = _reinforce_loss(model, support, params)
+                support    = _collect_episode(env, model, params, episode_steps,
+                                              task_link=task_link)
+                inner_loss = _reinforce_loss(model, support, params,
+                                             entropy_coef, value_net)
                 params     = _inner_update(model, params, inner_loss, fast_lr)
+                episode_buffer.extend(support)
 
-            # outer-loop: 적응 후 query set 평가
-            query     = _collect_episode(env, model, params, episode_steps)
-            task_loss = _reinforce_loss(model, query, params)
+            # outer-loop: 적응 후 **같은 태스크**의 query set으로 평가
+            query     = _collect_episode(env, model, params, episode_steps,
+                                         task_link=task_link)
+            task_loss = _reinforce_loss(model, query, params, entropy_coef, value_net)
             task_losses.append(task_loss)
+            episode_buffer.extend(query)
 
         meta_loss = torch.stack(task_losses).mean()
         meta_loss.backward()
         torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=1.0)
         meta_opt.step()
+
+        # V(s)를 이번 반복에서 모은 (관측, 보상)으로 회귀 학습한다. 정책 gradient와 분리돼
+        # 있으므로 메타 파라미터에 영향을 주지 않는다.
+        if value_net is not None and episode_buffer:
+            ob = torch.FloatTensor(np.array([o for o, _, _ in episode_buffer]))
+            rw = torch.FloatTensor([r for _, _, r in episode_buffer])
+            for _ in range(value_steps):
+                value_opt.zero_grad()
+                v_loss = F.mse_loss(value_net(ob), rw)
+                v_loss.backward()
+                value_opt.step()
+            # critic이 실제로 작동했는지를 **학습이 스스로 기록한다.** 첫 요인 실험에서는
+            # critic을 저장하지도 측정하지도 않아서, 붕괴가 "수정 1이 틀려서"인지 "V(s)가
+            # 거의 상수라 사실상 스칼라 baseline이어서"인지 사후에 구별할 수 없었다.
+            # 보상과의 상관이 낮거나 예측 분산이 0에 가까우면 critic은 아무 일도 하지 않은 것이다.
+            with torch.no_grad():
+                pred = value_net(ob)
+                sd_p, sd_r = pred.std().item(), rw.std().item()
+                value_quality = {
+                    "mse": round(float(v_loss.item()), 6),
+                    "pred_sd": round(sd_p, 5),
+                    "reward_sd": round(sd_r, 5),
+                    "corr_with_reward": (
+                        round(float(((pred - pred.mean()) * (rw - rw.mean())).mean()
+                                    / (sd_p * sd_r + 1e-12)), 4)
+                        if sd_p > 1e-8 and sd_r > 1e-8 else 0.0),
+                }
 
         done = iteration + 1
         if probe is not None and (done % probe_every == 0 or done == 1):
@@ -196,6 +315,11 @@ def train(
 
     torch.save(model.state_dict(), save_path)
     print(f"MAML model saved → {save_path}")
+    if value_net is not None:
+        # critic을 버리면 "수정 1이 실제로 적용됐는가"를 나중에 확인할 수 없다 (2026-10-06 교훈)
+        vpath = os.path.splitext(save_path)[0] + ".value.pt"
+        torch.save(value_net.state_dict(), vpath)
+        print(f"MAML critic saved → {vpath}  품질 {value_quality}", flush=True)
     env.close()
 
     if probe is not None and probe.samples:
@@ -205,7 +329,11 @@ def train(
                 "experiments", "results", "train_curve_maml.json")),
             train_info={"algo": "maml", "meta_iterations": meta_iterations,
                         "meta_lr": meta_lr, "fast_lr": fast_lr,
-                        "train_links": train_links, "seed": seed, "rollout": "sampled"},
+                        "train_links": train_links, "seed": seed, "rollout": "sampled",
+                        "entropy_coef": entropy_coef, "value_baseline": value_baseline,
+                        "value_steps": value_steps, "value_lr": value_lr,
+                        "value_quality": value_quality,
+                        "task_protocol": task_protocol},
         )
 
     # ROADMAP A-5: 학습 직후 정책 붕괴 검사 → <name>.meta.json
@@ -218,6 +346,10 @@ def train(
                 "fast_lr": fast_lr, "tasks_per_iter": tasks_per_iter,
                 "adapt_steps": adapt_steps, "episode_steps": episode_steps,
                 "train_links": train_links, "seed": seed, "rollout": "sampled",
+                "entropy_coef": entropy_coef, "value_baseline": value_baseline,
+                "value_steps": value_steps, "value_lr": value_lr,
+                "value_quality": value_quality,
+                "task_protocol": task_protocol,
             },
         )
     except Exception as e:  # 검사 실패가 학습을 무효화하지는 않는다

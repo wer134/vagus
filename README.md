@@ -62,6 +62,10 @@ Abilene(11노드) 시뮬레이션에서 규칙 · 모델 기반 계획기 · 강
 
 ---
 
+### 단일 혼잡 실험의 시드별 재검증
+
+평가 시드 42~46에서 통합 정책과 Analytics 단독의 평균 복구 시간 차이는 시드에 따라 방향이 바뀌었다. MAML 단독은 다섯 시드 모두에서 Analytics 단독보다 느렸다. [짝지은 평가 결과](autonomous-network-mgmt/experiments/results/seed_variance.json) · [당시 실험 설계와 해석](https://github.com/wer134/vagus/blob/a132bcc/README.md)
+
 ## 시스템 — ZSM 폐쇄 루프
 
 ```
