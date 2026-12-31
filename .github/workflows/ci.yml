@@ -15,7 +15,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - name: PR 규칙 확인
@@ -28,7 +28,7 @@ jobs:
           [[ "$BRANCH" =~ ^(feat|fix|docs|results)/.+$ ]]
           printf '%s\n\n%s\n' "$TITLE" "$BODY" > "$RUNNER_TEMP/pr.txt"
           .githooks/commit-msg "$RUNNER_TEMP/pr.txt" --pr
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.11'
       - run: python -m pip install ruff==0.17.6 -r autonomous-network-mgmt/requirements-research.txt
