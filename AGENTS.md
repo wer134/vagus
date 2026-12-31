@@ -71,3 +71,8 @@ git log -1 --format='%an <%ae> | %cn <%ce>%n%B'
 
 - 사용자 지시 없이 `git push --force`, `git filter-repo`, `git rebase`로 히스토리를 다시 쓰지 않는다.
 - 사용자 지시 없이 브랜치를 삭제하지 않는다.
+- `main`에 직접 push하거나 `--no-verify`로 훅을 우회하지 않는다.
+
+## 4. GitHub 운영
+
+Codex는 GitHub 전담 관리자로서 [Git 운영 매뉴얼](docs/git-workflow.md)에 따라 보호 규칙, 훅, CI, PR 검토와 병합, 릴리스와 복구를 관리한다. 두 연구 브랜치는 유지하고 작업마다 별도 PR을 연다. 새 clone은 매뉴얼의 초기 설정을 적용한다. PR 제출 전 `bash .github/check.sh`와 변경 범위별 검사를 실행하고, 병합 시 최신 main 반영과 필수 검사 통과를 확인한 뒤 Squash merge만 사용한다.

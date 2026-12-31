@@ -1,0 +1,7 @@
+#!/bin/sh
+while read -r local_ref local_sha remote_ref remote_sha; do
+  if [ "$remote_ref" = refs/heads/main ]; then
+    echo 'main에 직접 push할 수 없습니다. PR을 사용하세요.' >&2
+    exit 1
+  fi
+done
