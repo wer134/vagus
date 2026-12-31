@@ -1,0 +1,19 @@
+#!/bin/sh
+set -eu
+first=$(head -n 1 "$1")
+case "$first" in
+  "Merge "*|"Revert "*|"fixup! "*|"squash! "*) [ "${2:-}" != --pr ] || exit 1 ;;
+  *)
+    printf '%s\n' "$first" | grep -Eq '^(feat|fix|docs|results|chore): [^[:space:]].*' || {
+      echo '커밋과 PR 제목 형식은 <type>: <설명>입니다.' >&2
+      exit 1
+    } ;;
+esac
+content=$(cat "$1")
+if [ "${2:-}" != --pr ]; then
+  content=$(git stripspace --strip-comments < "$1")
+fi
+if printf '%s\n' "$content" | grep -Ei '(^|[^[:alnum:]_])(claude|anthropic|codex|chatgpt|copilot|antigravity)([^[:alnum:]_]|$)|Created with AI|Generated (with|by) AI' >/dev/null; then
+  echo '메시지에서 AI 도구 및 세션 정보를 제거하세요.' >&2
+  exit 1
+fi
